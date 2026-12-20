@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AERO GT-8 — Interactive 3D Car Showroom</title>
+  <meta name="description" content="Interactive 3D sports car showroom powered by Three.js with articulated hood, doors, V8 engine bay, illuminated driver cockpit, and smooth POI camera transitions." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23090c11'/><circle cx='16' cy='16' r='8' fill='none' stroke='%2338bdf8' stroke-width='3'/></svg>" />
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="showroom-canvas"></canvas>
+
+    <!-- 3D Projected Clickable Hotspot Markers -->
+    <div id="hotspots-layer" aria-label="Interactive 3D Hotspots"></div>
+
+    <!-- Minimal HUD Overlay -->
+    <header class="hud-top">
+      <div class="brand-card">
+        <div class="brand-row">
+          <h1 class="brand-title">AERO GT-8</h1>
+          <span class="brand-sub">STUDIO SHOWROOM</span>
+        </div>
+        <div class="paint-row" role="group" aria-label="Exterior Paint Finish">
+          <span class="paint-label" id="paint-name">Liquid Titanium</span>
+          <div class="paint-swatches" id="paint-swatches"></div>
+        </div>
+      </div>
+
+      <!-- Active POI Info Card & Reset Button -->
+      <aside class="poi-card" id="poi-card" aria-live="polite">
+        <div class="poi-card-header">
+          <div>
+            <div class="poi-tag" id="poi-tag">SHOWROOM OVERVIEW</div>
+            <h2 class="poi-title" id="poi-title">Exterior 360°</h2>
+          </div>
+          <button type="button" id="btn-reset-view" class="btn-reset" title="Close open parts and return to Exterior 360°">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+              <path d="M3 3v5h5" />
+            </svg>
+            <span>Reset View</span>
+          </button>
+        </div>
+        <p class="poi-desc" id="poi-desc"></p>
+      </aside>
+    </header>
+
+    <!-- Bottom POI Navigation Dock & Controls Hint -->
+    <footer class="hud-bottom">
+      <nav class="poi-dock" id="poi-dock" aria-label="Points of Interest">
+        <button type="button" class="dock-btn is-active" data-poi="overview">Exterior 360°</button>
+        <button type="button" class="dock-btn" data-poi="wheel">Wheel &amp; Brakes</button>
+        <button type="button" class="dock-btn" data-poi="engine">Engine Bay</button>
+        <button type="button" class="dock-btn" data-poi="interior">Driver's Interior</button>
+      </nav>
+      <div class="controls-hint" id="controls-hint">Drag to orbit 360° · Scroll to zoom · Click hotspots to inspect</div>
+    </footer>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
