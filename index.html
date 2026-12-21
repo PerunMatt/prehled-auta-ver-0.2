@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AERO GT-8 — Interactive 3D Car Showroom</title>
-  <meta name="description" content="Interactive 3D sports car showroom powered by Three.js with articulated hood, doors, V8 engine bay, illuminated driver cockpit, and smooth POI camera transitions." />
+  <title>AERO GARAGE — Interactive 3D Car Customizer</title>
+  <meta name="description" content="Rocket League-inspired interactive 3D car customization garage powered by Three.js with swappable car bodies, wheel styles, engines with live rev audio previews, articulated hood/doors, and 360° OrbitControls." />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23090c11'/><circle cx='16' cy='16' r='8' fill='none' stroke='%2338bdf8' stroke-width='3'/></svg>" />
   <link rel="stylesheet" href="/src/styles.css" />
 </head>
@@ -15,12 +15,13 @@
     <!-- 3D Projected Clickable Hotspot Markers -->
     <div id="hotspots-layer" aria-label="Interactive 3D Hotspots"></div>
 
-    <!-- Minimal HUD Overlay -->
+    <!-- Top HUD Bar -->
     <header class="hud-top">
       <div class="brand-card">
         <div class="brand-row">
-          <h1 class="brand-title">AERO GT-8</h1>
-          <span class="brand-sub">STUDIO SHOWROOM</span>
+          <h1 class="brand-title">AERO GARAGE</h1>
+          <span class="brand-sub">3D CUSTOMIZER</span>
+          <button type="button" id="btn-toggle-garage" class="btn-mini">Hide Garage</button>
         </div>
         <div class="paint-row" role="group" aria-label="Exterior Paint Finish">
           <span class="paint-label" id="paint-name">Liquid Titanium</span>
@@ -32,8 +33,8 @@
       <aside class="poi-card" id="poi-card" aria-live="polite">
         <div class="poi-card-header">
           <div>
-            <div class="poi-tag" id="poi-tag">SHOWROOM OVERVIEW</div>
-            <h2 class="poi-title" id="poi-title">Exterior 360°</h2>
+            <div class="poi-tag" id="poi-tag">SPORTS COUPE</div>
+            <h2 class="poi-title" id="poi-title">Aero GT-8 · 360°</h2>
           </div>
           <button type="button" id="btn-reset-view" class="btn-reset" title="Close open parts and return to Exterior 360°">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -47,7 +48,46 @@
       </aside>
     </header>
 
-    <!-- Bottom POI Navigation Dock & Controls Hint -->
+    <!-- Categorized Garage Customization Panel (Rocket League Garage Inspired) -->
+    <aside class="garage-drawer" id="garage-drawer" aria-label="Car Customization Garage">
+      <div class="garage-tabs" id="garage-tabs" role="tablist" aria-label="Customization Categories"></div>
+
+      <div class="garage-items" id="garage-items" role="tabpanel"></div>
+
+      <!-- Engine Audio Preview Controls (visible on Engines tab) -->
+      <div class="engine-sound-bar is-hidden" id="engine-sound-bar">
+        <button type="button" id="btn-rev-engine" class="btn-rev">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+          </svg>
+          <span>Rev Engine</span>
+        </button>
+        <button type="button" id="btn-toggle-sound" class="btn-sfx">SFX: On</button>
+      </div>
+
+      <!-- Dynamic Build Spec Bars -->
+      <div class="garage-stats" aria-label="Build Performance Stats">
+        <div class="stat-row">
+          <span class="stat-label">Power</span>
+          <div class="stat-track"><div class="stat-fill stat-power" id="stat-power-bar" style="width:86%"></div></div>
+          <span class="stat-val" id="stat-power-val">86</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">Grip</span>
+          <div class="stat-track"><div class="stat-fill stat-grip" id="stat-grip-bar" style="width:81%"></div></div>
+          <span class="stat-val" id="stat-grip-val">81</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">Aero</span>
+          <div class="stat-track"><div class="stat-fill stat-aero" id="stat-aero-bar" style="width:84%"></div></div>
+          <span class="stat-val" id="stat-aero-val">84</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Bottom POI Inspection Dock & Controls Hint -->
     <footer class="hud-bottom">
       <nav class="poi-dock" id="poi-dock" aria-label="Points of Interest">
         <button type="button" class="dock-btn is-active" data-poi="overview">Exterior 360°</button>
@@ -55,7 +95,7 @@
         <button type="button" class="dock-btn" data-poi="engine">Engine Bay</button>
         <button type="button" class="dock-btn" data-poi="interior">Driver's Interior</button>
       </nav>
-      <div class="controls-hint" id="controls-hint">Drag to orbit 360° · Scroll to zoom · Click hotspots to inspect</div>
+      <div class="controls-hint" id="controls-hint">Drag to orbit 360° · Scroll to zoom · Customize parts on the left</div>
     </footer>
   </div>
 

@@ -247,8 +247,17 @@ export function buildShowroom(scene) {
     wheelSpot.intensity = wheelIntensity;
   }
 
+  function updateLightAnchors({ engineLightPos, cabinLightPos, wheelTargetPos, wheelSpotPos }) {
+    engineLight.position.set(...engineLightPos);
+    cabinLight.position.set(...cabinLightPos);
+    wheelSpot.position.set(...wheelSpotPos);
+    wheelSpot.target.position.set(...wheelTargetPos);
+    wheelSpot.target.updateMatrixWorld();
+  }
+
   return {
     showroomGroup,
-    updateLights
+    updateLights,
+    updateLightAnchors
   };
 }

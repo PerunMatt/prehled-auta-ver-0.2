@@ -1,70 +1,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { buildCarModel, PAINT_PRESETS } from './carModel.js';
+import { createCarAssembler } from './carAssembler.js';
 import { buildStudioEnvironment, buildShowroom } from './showroom.js';
+import { initGarageUI } from './garageUI.js';
+import { engineSound } from './sound.js';
 
 // =============================================================================
-// 1. Points of Interest (POIs) & Camera Presets
-// =============================================================================
-const POIS = {
-  overview: {
-    id: 'overview',
-    tag: 'SHOWROOM OVERVIEW',
-    title: 'Exterior 360°',
-    description: 'Drag freely to orbit around the sculpted Aero GT-8 coupe, zoom to inspect clearcoat details, or click any hotspot on the car.',
-    camPos: new THREE.Vector3(4.15, 1.82, 4.45),
-    camTarget: new THREE.Vector3(0.0, 0.56, 0.08),
-    fov: 42,
-    parts: { hood: 0, leftDoor: 0, rightDoor: 0 },
-    hint: 'Drag to orbit 360° · Scroll to zoom · Click hotspots to inspect'
-  },
-  wheel: {
-    id: 'wheel',
-    tag: 'FRONT-LEFT AXLE',
-    title: 'Wheel & Brakes',
-    description: '20-inch forged split Y-spoke alloy rim paired with cross-drilled ventilated rotors and 6-piston anodized crimson brake calipers.',
-    hotspotLabel: 'Wheel & Brakes',
-    hotspotPos: new THREE.Vector3(1.04, 0.42, 1.36),
-    camPos: new THREE.Vector3(2.04, 0.46, 2.02),
-    camTarget: new THREE.Vector3(0.85, 0.37, 1.36),
-    fov: 38,
-    parts: { hood: 0, leftDoor: 0, rightDoor: 0 },
-    hint: 'Drag slightly to inspect rim & caliper · Click Reset View to return'
-  },
-  engine: {
-    id: 'engine',
-    tag: 'UNDER THE HOOD',
-    title: 'V8 Twin-Turbo Engine Bay',
-    description: 'Rear-hinged hood lifts smoothly on hydraulic struts to reveal the 4.0L V8 bi-turbo block, carbon intake plenum, front radiator, and 12V battery.',
-    hotspotLabel: 'Engine Bay',
-    hotspotPos: new THREE.Vector3(0.0, 0.88, 1.54),
-    camPos: new THREE.Vector3(0.68, 1.82, 2.86),
-    camTarget: new THREE.Vector3(0.0, 0.52, 1.48),
-    fov: 42,
-    parts: { hood: 1, leftDoor: 0, rightDoor: 0 },
-    hint: 'Drag to inspect engine components · Click Reset View to close hood'
-  },
-  interior: {
-    id: 'interior',
-    tag: 'DRIVER POV',
-    title: "Driver's Interior",
-    description: 'Front-hinged driver door swings open to glide into the cockpit, revealing the sport steering wheel, illuminated digital gauges, infotainment display, and center console.',
-    hotspotLabel: "Driver's Interior",
-    hotspotPos: new THREE.Vector3(0.99, 0.72, 0.08),
-    camPos: new THREE.Vector3(0.39, 1.03, -0.32),
-    camTarget: new THREE.Vector3(0.24, 0.78, 0.72),
-    fov: 54,
-    parts: { hood: 0, leftDoor: 1, rightDoor: 0 },
-    hint: 'Drag gently to look around the cockpit · Click Reset View to exit'
-  }
-};
-
-// Waypoint outside the open driver door so the camera NEVER clips through the door or A-pillar
-const DOOR_ENTRY_WAYPOINT = new THREE.Vector3(2.05, 1.12, -0.24);
-const ENGINE_ARC_WAYPOINT = new THREE.Vector3(1.65, 2.15, 3.35);
-
-// =============================================================================
-// 2. Renderer, Scene, Camera & OrbitControls
+// 1. Renderer, Scene, Camera & OrbitControls
 // =============================================================================
 const canvas = document.getElementById('showroom-canvas');
 const renderer = new THREE.WebGLRenderer({
@@ -84,18 +26,25 @@ renderer.shadowMap.needsUpdate = true;
 const scene = new THREE.Scene();
 scene.environment = buildStudioEnvironment(renderer);
 
+const showroom = buildShowroom(scene);
+const assembler = createCarAssembler();
+scene.add(assembler.root);
+
+let activePOIs = assembler.getDynamicPOIs();
+showroom.updateLightAnchors(assembler.getLightAnchors());
+
 const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.08, 60);
-camera.position.copy(POIS.overview.camPos);
+camera.position.copy(activePOIs.overview.camPos);
 
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
 controls.dampingFactor = 0.065;
 controls.enablePan = false;
 controls.minDistance = 2.4;
-controls.maxDistance = 10.5;
+controls.maxDistance = 10.8;
 controls.maxPolarAngle = Math.PI / 2 - 0.03;
 controls.minPolarAngle = 0.14;
-controls.target.copy(POIS.overview.camTarget);
+controls.target.copy(activePOIs.overview.camTarget);
 controls.update();
 
 let needsRender = true;
@@ -106,29 +55,24 @@ function requestRender(frames = 8) {
 }
 controls.addEventListener('change', () => requestRender(4));
 
-// Build Showroom & Car
-const showroom = buildShowroom(scene);
-const car = buildCarModel();
-scene.add(car.root);
+// =============================================================================
+// 2. State, Swap Bounce & Choreographed POI Transitions
+// =============================================================================
+const DOOR_ENTRY_WAYPOINT = new THREE.Vector3(2.15, 1.16, -0.24);
+const ENGINE_ARC_WAYPOINT = new THREE.Vector3(1.65, 2.25, 3.45);
 
-// =============================================================================
-// 3. State & Choreographed Camera + Articulation Controller
-// =============================================================================
 const state = {
   activePoi: 'overview',
   previousPoi: 'overview',
-  // Current animated articulation progress (0..1)
   hood: 0,
   leftDoor: 0,
   rightDoor: 0,
-  // Desired articulation targets (controlled by choreography)
   hoodTarget: 0,
   leftDoorTarget: 0,
   rightDoorTarget: 0,
   wheelHighlight: 0,
-  // Camera transition state
+  swapBounce: 0, // Subtle spring settle bounce when swapping parts
   transition: null,
-  // Subtle driver head-look offsets when inside the cabin
   cabinLook: { yaw: 0, pitch: 0, targetYaw: 0, targetPitch: 0, dragging: false, lastX: 0, lastY: 0 }
 };
 
@@ -146,72 +90,80 @@ function evalQuadBezier(p0, p1, p2, t, out) {
   return out;
 }
 
-function goToPOI(poiId) {
-  const targetPoi = POIS[poiId];
+function goToPOI(poiId, { instant = false } = {}) {
+  activePOIs = assembler.getDynamicPOIs();
+  const targetPoi = activePOIs[poiId];
   if (!targetPoi) return;
 
   const fromId = state.activePoi;
   state.previousPoi = fromId;
   state.activePoi = poiId;
 
-  // Reset cabin head-look when switching POIs
   state.cabinLook.yaw = 0;
   state.cabinLook.pitch = 0;
   state.cabinLook.targetYaw = 0;
   state.cabinLook.targetPitch = 0;
 
-  // Determine curved waypoint & staged timing so parts open BEFORE camera glides in,
-  // and camera backs OUT BEFORE doors close!
+  if (instant) {
+    state.hoodTarget = targetPoi.parts.hood;
+    state.leftDoorTarget = targetPoi.parts.leftDoor;
+    state.rightDoorTarget = targetPoi.parts.rightDoor;
+    camera.position.copy(targetPoi.camPos);
+    controls.target.copy(targetPoi.camTarget);
+    camera.fov = targetPoi.fov;
+    camera.updateProjectionMatrix();
+    camera.lookAt(controls.target);
+    state.transition = null;
+    configureControlsForPOI(poiId);
+    updateHUD();
+    requestRender(6);
+    return;
+  }
+
   const startPos = camera.position.clone();
   const startTarget = controls.target.clone();
   const startFov = camera.fov;
 
   let waypoint = null;
   let camDelay = 0.0;
-  let duration = 1.15;
+  let duration = 1.05;
   let closeDoorAfterExit = false;
 
   if (poiId === 'interior') {
-    // Open driver door immediately, pause briefly so door swings wide, then arc in smoothly
     state.hoodTarget = 0;
     state.rightDoorTarget = 0;
     state.leftDoorTarget = 1;
     waypoint = DOOR_ENTRY_WAYPOINT.clone();
-    camDelay = state.leftDoor < 0.6 ? 0.42 : 0.05;
-    duration = 1.35;
+    waypoint.y = Math.max(1.12, targetPoi.camPos.y + 0.12);
+    camDelay = state.leftDoor < 0.6 ? 0.38 : 0.05;
+    duration = 1.25;
   } else if (poiId === 'engine') {
-    // Open hood immediately, then arc cleanly up into the front-top engine bay POV
     state.hoodTarget = 1;
     state.rightDoorTarget = 0;
     if (fromId === 'interior') {
-      // Back out of cabin while keeping door open first
-      waypoint = DOOR_ENTRY_WAYPOINT.clone();
-      closeDoorAfterExit = true;
-      duration = 1.45;
-    } else {
-      state.leftDoorTarget = 0;
-      waypoint = ENGINE_ARC_WAYPOINT.clone();
-      camDelay = state.hood < 0.5 ? 0.35 : 0.0;
-      duration = 1.25;
-    }
-  } else {
-    // Overview or Wheel
-    state.hoodTarget = targetPoi.parts.hood;
-    state.rightDoorTarget = targetPoi.parts.rightDoor;
-    if (fromId === 'interior') {
-      // Glide cleanly out through the open driver door before swinging it shut!
       waypoint = DOOR_ENTRY_WAYPOINT.clone();
       closeDoorAfterExit = true;
       duration = 1.35;
     } else {
+      state.leftDoorTarget = 0;
+      waypoint = ENGINE_ARC_WAYPOINT.clone();
+      camDelay = state.hood < 0.5 ? 0.30 : 0.0;
+      duration = 1.15;
+    }
+  } else {
+    state.hoodTarget = targetPoi.parts.hood;
+    state.rightDoorTarget = targetPoi.parts.rightDoor;
+    if (fromId === 'interior') {
+      waypoint = DOOR_ENTRY_WAYPOINT.clone();
+      closeDoorAfterExit = true;
+      duration = 1.25;
+    } else {
       state.leftDoorTarget = targetPoi.parts.leftDoor;
-      duration = 1.05;
+      duration = 0.95;
     }
   }
 
-  // Temporarily disable OrbitControls during scripted glide
   controls.enabled = false;
-
   state.transition = {
     startTime: performance.now(),
     elapsed: 0,
@@ -238,32 +190,31 @@ function configureControlsForPOI(poiId) {
     controls.enableRotate = true;
     controls.enableZoom = true;
     controls.minDistance = 2.4;
-    controls.maxDistance = 10.5;
+    controls.maxDistance = 10.8;
     controls.maxPolarAngle = Math.PI / 2 - 0.03;
     controls.minPolarAngle = 0.14;
   } else if (poiId === 'wheel') {
     controls.enabled = true;
     controls.enableRotate = true;
     controls.enableZoom = true;
-    controls.minDistance = 0.85;
-    controls.maxDistance = 2.6;
+    controls.minDistance = 0.9;
+    controls.maxDistance = 3.0;
     controls.maxPolarAngle = Math.PI / 2 - 0.04;
-    controls.minPolarAngle = 0.25;
+    controls.minPolarAngle = 0.22;
   } else if (poiId === 'engine') {
     controls.enabled = true;
     controls.enableRotate = true;
     controls.enableZoom = true;
     controls.minDistance = 1.1;
-    controls.maxDistance = 3.2;
-    controls.maxPolarAngle = 1.15;
-    controls.minPolarAngle = 0.22;
+    controls.maxDistance = 3.4;
+    controls.maxPolarAngle = 1.18;
+    controls.minPolarAngle = 0.20;
   } else if (poiId === 'interior') {
-    // Keep camera anchored inside the driver's seat; use subtle head-look pointer drag instead
     controls.enabled = false;
   }
 }
 
-// Subtle constrained head-look when seated in the Driver's Interior POV
+// Gentle constrained head-look inside Driver's Cockpit
 canvas.addEventListener('pointerdown', (e) => {
   if (state.activePoi === 'interior' && !state.transition) {
     state.cabinLook.dragging = true;
@@ -280,6 +231,7 @@ window.addEventListener('pointermove', (e) => {
   state.cabinLook.lastY = e.clientY;
   state.cabinLook.targetYaw = THREE.MathUtils.clamp(state.cabinLook.targetYaw - dx * 0.0028, -0.52, 0.42);
   state.cabinLook.targetPitch = THREE.MathUtils.clamp(state.cabinLook.targetPitch - dy * 0.0022, -0.22, 0.20);
+  requestRender(4);
 });
 
 window.addEventListener('pointerup', () => {
@@ -287,14 +239,14 @@ window.addEventListener('pointerup', () => {
 });
 
 // =============================================================================
-// 4. 3D Clickable Hotspot Markers & Minimal HUD Binding
+// 3. Hotspots, HUD & Garage Customization Bindings
 // =============================================================================
 const hotspotsLayer = document.getElementById('hotspots-layer');
 const hotspotIds = ['wheel', 'engine', 'interior'];
 const hotspotEls = new Map();
 
 for (const id of hotspotIds) {
-  const poi = POIS[id];
+  const poi = activePOIs[id];
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'hotspot-marker';
@@ -306,33 +258,6 @@ for (const id of hotspotIds) {
   hotspotEls.set(id, btn);
 }
 
-// Paint swatches
-const paintSwatchesEl = document.getElementById('paint-swatches');
-const paintNameEl = document.getElementById('paint-name');
-let activePaintId = PAINT_PRESETS[0].id;
-
-function renderPaintSwatches() {
-  paintSwatchesEl.innerHTML = '';
-  for (const preset of PAINT_PRESETS) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `paint-swatch${preset.id === activePaintId ? ' is-active' : ''}`;
-    btn.style.backgroundColor = `#${preset.color.toString(16).padStart(6, '0')}`;
-    btn.title = preset.name;
-    btn.setAttribute('aria-label', preset.name);
-    btn.addEventListener('click', () => {
-      activePaintId = preset.id;
-      car.setPaintPreset(preset.id);
-      paintNameEl.textContent = preset.name;
-      renderPaintSwatches();
-      requestRender(4);
-    });
-    paintSwatchesEl.appendChild(btn);
-  }
-}
-renderPaintSwatches();
-
-// Dock buttons & Reset View button
 const dockBtns = Array.from(document.querySelectorAll('.dock-btn'));
 dockBtns.forEach((btn) => {
   btn.addEventListener('click', () => goToPOI(btn.dataset.poi));
@@ -341,16 +266,9 @@ dockBtns.forEach((btn) => {
 const resetBtn = document.getElementById('btn-reset-view');
 resetBtn.addEventListener('click', () => goToPOI('overview'));
 
-// Keyboard shortcuts (Escape = Reset View, 1-4 = POIs)
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' || e.key === '1') goToPOI('overview');
-  else if (e.key === '2') goToPOI('wheel');
-  else if (e.key === '3') goToPOI('engine');
-  else if (e.key === '4') goToPOI('interior');
-});
-
 function updateHUD() {
-  const poi = POIS[state.activePoi];
+  activePOIs = assembler.getDynamicPOIs();
+  const poi = activePOIs[state.activePoi];
   document.getElementById('poi-tag').textContent = poi.tag;
   document.getElementById('poi-title').textContent = poi.title;
   document.getElementById('poi-desc').textContent = poi.description;
@@ -359,34 +277,94 @@ function updateHUD() {
   dockBtns.forEach((btn) => {
     btn.classList.toggle('is-active', btn.dataset.poi === state.activePoi);
   });
-
   resetBtn.classList.toggle('is-emphasized', state.activePoi !== 'overview');
+
+  for (const id of hotspotIds) {
+    const btn = hotspotEls.get(id);
+    if (btn && activePOIs[id]) {
+      btn.setAttribute('aria-label', `Inspect ${activePOIs[id].title}`);
+    }
+  }
 }
+
+// Handle live part swapping from Garage UI
+function handlePartSwap(stateKey, itemId, categoryId) {
+  assembler.setConfig({ [stateKey]: itemId });
+  activePOIs = assembler.getDynamicPOIs();
+  showroom.updateLightAnchors(assembler.getLightAnchors());
+
+  // Tactile suspension settle bounce on part swap
+  state.swapBounce = 1.0;
+  renderer.shadowMap.needsUpdate = true;
+
+  // If currently focused on a specific POI, smoothly re-frame to the newly swapped body/wheel/engine anchor
+  if (state.activePoi !== 'overview') {
+    const poi = activePOIs[state.activePoi];
+    controls.target.copy(poi.camTarget);
+    if (state.activePoi === 'interior') {
+      camera.position.copy(poi.camPos);
+      camera.lookAt(poi.camTarget);
+    }
+  }
+
+  // Optional engine rev audio preview when selecting an engine
+  if (categoryId === 'engines') {
+    engineSound.playPreview(itemId);
+  }
+
+  updateHUD();
+  requestRender(12);
+}
+
+const garageUI = initGarageUI({
+  getConfig: () => assembler.getState(),
+  onSelectPart: handlePartSwap,
+  onSelectPaint: (paintId) => {
+    assembler.setConfig({ paintId });
+    requestRender(4);
+  },
+  onPreviewSound: (engineId) => engineSound.playPreview(engineId),
+  onToggleSound: () => engineSound.setEnabled(!engineSound.enabled),
+  isSoundEnabled: () => engineSound.enabled
+});
+
 updateHUD();
 
-// Expose clean debug/testing hook on window for verification
-window.__SHOWROOM__ = {
-  goToPOI,
-  setPaint: (id) => {
-    activePaintId = id;
-    car.setPaintPreset(id);
-    const p = PAINT_PRESETS.find((x) => x.id === id);
-    if (p) paintNameEl.textContent = p.name;
-    renderPaintSwatches();
+// Keyboard shortcuts
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' || e.key === '1') goToPOI('overview');
+  else if (e.key === '2') goToPOI('wheel');
+  else if (e.key === '3') goToPOI('engine');
+  else if (e.key === '4') goToPOI('interior');
+});
+
+// Clean debug/verification API
+window.__GARAGE__ = {
+  selectPart: (catId, itemId) => {
+    const keyMap = { bodies: 'bodyId', wheels: 'wheelId', engines: 'engineId' };
+    if (keyMap[catId]) {
+      garageUI.selectTab(catId);
+      handlePartSwap(keyMap[catId], itemId, catId);
+      garageUI.syncAll();
+    }
   },
+  selectTab: (tabId) => garageUI.selectTab(tabId),
+  setPaint: (paintId) => {
+    assembler.setConfig({ paintId });
+    garageUI.syncAll();
+    requestRender(4);
+  },
+  goToPOI,
   getState: () => ({
+    ...assembler.getState(),
     activePoi: state.activePoi,
     hood: state.hood,
-    leftDoor: state.leftDoor,
-    rightDoor: state.rightDoor,
-    transitioning: Boolean(state.transition),
-    camPos: camera.position.toArray(),
-    camTarget: controls.target.toArray()
+    leftDoor: state.leftDoor
   })
 };
 
 // =============================================================================
-// 5. Resize Handling & Main Animation Loop
+// 4. Resize & Main Render Loop
 // =============================================================================
 function onResize() {
   const w = window.innerWidth;
@@ -398,10 +376,8 @@ function onResize() {
 }
 window.addEventListener('resize', onResize);
 
-const clock = new THREE.Clock();
 const projVec = new THREE.Vector3();
 const bezierOut = new THREE.Vector3();
-
 let lastFrameMs = performance.now();
 
 function animate(nowMs = performance.now()) {
@@ -409,7 +385,7 @@ function animate(nowMs = performance.now()) {
   const rawDt = Math.max(0.001, Math.min(0.45, (nowMs - lastFrameMs) / 1000));
   lastFrameMs = nowMs;
 
-  // 1. Smoothly animate articulated car parts (hood & doors) using wall-clock time
+  // 1. Articulated hood & doors (wall-clock timing with clean snap)
   const partSpeed = 4.6;
   const factor = 1 - Math.exp(-partSpeed * rawDt);
   const stepPart = (cur, tgt) => {
@@ -430,27 +406,37 @@ function animate(nowMs = performance.now()) {
     requestRender(2);
   }
 
-  // Subtle rim & caliper highlight when Wheel POI is active
   const wantWheelHighlight = state.activePoi === 'wheel' ? 0.85 : 0.0;
   const wRes = stepPart(state.wheelHighlight, wantWheelHighlight);
   state.wheelHighlight = wRes.val;
   if (wRes.moved) requestRender(2);
 
-  car.updateArticulation({
+  // Subtle swap settle bounce
+  if (state.swapBounce > 0.004) {
+    state.swapBounce *= Math.exp(-9.5 * rawDt);
+    assembler.root.position.y = Math.sin(state.swapBounce * Math.PI * 2.2) * state.swapBounce * 0.032;
+    requestRender(2);
+  } else if (assembler.root.position.y !== 0) {
+    state.swapBounce = 0;
+    assembler.root.position.y = 0;
+    requestRender(2);
+  }
+
+  assembler.updateArticulation({
     hoodOpen: state.hood,
     leftDoorOpen: state.leftDoor,
     rightDoorOpen: state.rightDoor,
     wheelHighlight: state.wheelHighlight
   });
 
-  // 2. Smoothly adjust dynamic studio inspection lights
+  // 2. Dynamic studio inspection lights
   showroom.updateLights({
     engineIntensity: state.hood * 2.8,
     cabinIntensity: 0.35 + state.leftDoor * 0.95 + (state.activePoi === 'interior' ? 0.55 : 0),
     wheelIntensity: state.wheelHighlight * 4.5
   });
 
-  // 3. Advance scripted POI camera transition using wall-clock elapsed time
+  // 3. Scripted POI Camera Transitions
   if (state.transition) {
     requestRender(2);
     const tr = state.transition;
@@ -459,7 +445,6 @@ function animate(nowMs = performance.now()) {
     const rawT = Math.min(1, activeTime / tr.duration);
     const t = easeInOutCubic(rawT);
 
-    // If backing out of interior, close driver door once camera has cleared the door threshold
     if (tr.closeDoorAfterExit && rawT > 0.45) {
       state.leftDoorTarget = 0;
     }
@@ -493,7 +478,7 @@ function animate(nowMs = performance.now()) {
       requestRender(2);
     }
 
-    const baseTarget = POIS.interior.camTarget;
+    const baseTarget = activePOIs.interior.camTarget;
     const lookOffset = new THREE.Vector3(
       Math.sin(state.cabinLook.yaw) * 0.95,
       Math.sin(state.cabinLook.pitch) * 0.65,
@@ -505,21 +490,21 @@ function animate(nowMs = performance.now()) {
     if (controls.update()) requestRender(2);
   }
 
-  // 4. Render Scene only when active or settling (keeps compositor responsive everywhere)
+  // 4. On-demand Render (keeps 60fps when interacting, responsive compositor when settled)
   if (!needsRender && settleFrames <= 0) return;
   if (settleFrames > 0) settleFrames--;
   needsRender = false;
 
   renderer.render(scene, camera);
 
-  // 5. Project 3D Hotspot Markers onto Screen
+  // 5. Project 3D Hotspot Markers
   const showHotspots = state.activePoi === 'overview' && !state.transition;
   const vw = window.innerWidth;
   const vh = window.innerHeight;
 
   for (const id of hotspotIds) {
     const el = hotspotEls.get(id);
-    const poi = POIS[id];
+    const poi = activePOIs[id];
     projVec.copy(poi.hotspotPos).project(camera);
     const inFront = projVec.z >= -1 && projVec.z <= 1;
     const onScreen = projVec.x >= -0.95 && projVec.x <= 0.95 && projVec.y >= -0.95 && projVec.y <= 0.95;
