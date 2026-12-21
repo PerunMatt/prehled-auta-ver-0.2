@@ -48,6 +48,12 @@ export function buildStudioEnvironment(renderer) {
   envScene.add(backPanel);
 
   const envRT = pmrem.fromScene(envScene, 0.035);
+  envScene.traverse((child) => {
+    if (child.isMesh && child.geometry) child.geometry.dispose();
+  });
+  softboxMat.dispose();
+  warmSoftMat.dispose();
+  sideFillMat.dispose();
   pmrem.dispose();
   return envRT.texture;
 }
@@ -112,7 +118,7 @@ function createContactShadowTexture() {
 
 /**
  * Sets up the sleek dark reflective showroom floor, architectural studio canopy,
- * grounded contact shadow, and dynamic POI inspection lighting rig.
+ * grounded contact shadow, and lightweight 4-light studio rig (1 shadow caster).
  */
 export function buildShowroom(scene) {
   scene.background = new THREE.Color(0x090c11);
@@ -122,16 +128,14 @@ export function buildShowroom(scene) {
   showroomGroup.name = 'ShowroomGroup';
   scene.add(showroomGroup);
 
-  // 1. Sleek Single-Pass Satin-Reflective Dark Showroom Floor
-  const floorMat = new THREE.MeshPhysicalMaterial({
+  // 1. Sleek Single-Pass Satin-Reflective Dark Showroom Floor (MeshStandardMaterial avoids expensive clearcoat over ~65% of screen pixels)
+  const floorMat = new THREE.MeshStandardMaterial({
     map: createShowroomFloorTexture(),
-    roughness: 0.48,
-    metalness: 0.22,
-    clearcoat: 0.28,
-    clearcoatRoughness: 0.45,
-    envMapIntensity: 0.72
+    roughness: 0.44,
+    metalness: 0.25,
+    envMapIntensity: 0.78
   });
-  const mainFloor = new THREE.Mesh(new THREE.CircleGeometry(14, 72), floorMat);
+  const mainFloor = new THREE.Mesh(new THREE.CircleGeometry(14, 56), floorMat);
   mainFloor.rotation.x = -Math.PI / 2;
   mainFloor.position.y = 0.0;
   mainFloor.receiveShadow = true;
@@ -139,7 +143,7 @@ export function buildShowroom(scene) {
 
   // Outer matte showroom floor extension
   const outerFloor = new THREE.Mesh(
-    new THREE.RingGeometry(13.5, 36, 64),
+    new THREE.RingGeometry(13.5, 36, 48),
     new THREE.MeshStandardMaterial({ color: 0x090c11, roughness: 0.92, metalness: 0.08 })
   );
   outerFloor.rotation.x = -Math.PI / 2;
@@ -161,12 +165,12 @@ export function buildShowroom(scene) {
 
   // Minimal architectural turntable ring accents on floor
   const turntableRing = new THREE.Mesh(
-    new THREE.RingGeometry(3.25, 3.29, 96),
+    new THREE.RingGeometry(3.25, 3.29, 64),
     new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
       opacity: 0.28,
-      side: THREE.DoubleSide
+      depthWrite: false
     })
   );
   turntableRing.rotation.x = -Math.PI / 2;
@@ -174,85 +178,95 @@ export function buildShowroom(scene) {
   showroomGroup.add(turntableRing);
 
   const outerRing = new THREE.Mesh(
-    new THREE.RingGeometry(3.45, 3.465, 96),
+    new THREE.RingGeometry(3.45, 3.465, 64),
     new THREE.MeshBasicMaterial({
       color: 0x94a3b8,
       transparent: true,
       opacity: 0.16,
-      side: THREE.DoubleSide
+      depthWrite: false
     })
   );
   outerRing.rotation.x = -Math.PI / 2;
   outerRing.position.y = 0.004;
   showroomGroup.add(outerRing);
 
-  // Suspended architectural ceiling light bars
+  // Suspended architectural ceiling light bars (shared BoxGeometry)
   const canopyGroup = new THREE.Group();
   canopyGroup.position.y = 4.6;
+  const barGeo = new THREE.BoxGeometry(0.12, 0.03, 5.4);
   const barMat = new THREE.MeshBasicMaterial({ color: 0xeaf4ff });
   for (const x of [-1.45, 0, 1.45]) {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.03, 5.4), barMat);
+    const bar = new THREE.Mesh(barGeo, barMat);
     bar.position.x = x;
     canopyGroup.add(bar);
   }
   showroomGroup.add(canopyGroup);
 
-  // 2. Studio Lighting Rig
-  const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x11151d, 0.78);
+  // 2. Optimized 4-Light Studio Rig (PMREM softboxes provide multi-angle fill reflections)
+  const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x11151d, 0.90);
   scene.add(hemiLight);
 
-  // Primary overhead key light with crisp soft shadows
-  const keyLight = new THREE.DirectionalLight(0xf8fafc, 2.2);
+  // Single shadow-casting overhead key light with capped 1024x1024 shadow map
+  const keyLight = new THREE.DirectionalLight(0xf8fafc, 2.35);
   keyLight.position.set(4.5, 7.5, 4.2);
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(1024, 1024);
-  keyLight.shadow.camera.near = 1.0;
-  keyLight.shadow.camera.far = 16.0;
-  keyLight.shadow.camera.left = -3.6;
-  keyLight.shadow.camera.right = 3.6;
-  keyLight.shadow.camera.top = 3.6;
-  keyLight.shadow.camera.bottom = -3.6;
+  keyLight.shadow.camera.near = 1.5;
+  keyLight.shadow.camera.far = 15.0;
+  keyLight.shadow.camera.left = -3.2;
+  keyLight.shadow.camera.right = 3.2;
+  keyLight.shadow.camera.top = 3.2;
+  keyLight.shadow.camera.bottom = -3.2;
   keyLight.shadow.bias = -0.0005;
   keyLight.shadow.normalBias = 0.025;
   scene.add(keyLight);
 
-  // Cool silhouette rim light from rear-left
-  const rimLight = new THREE.DirectionalLight(0x93c5fd, 1.2);
+  // Cool silhouette rim light from rear-left (no shadow casting)
+  const rimLight = new THREE.DirectionalLight(0x93c5fd, 1.25);
   rimLight.position.set(-5.2, 3.6, -4.8);
   scene.add(rimLight);
 
-  // Warm subtle fill from front-right
-  const fillLight = new THREE.DirectionalLight(0xffedd5, 0.72);
-  fillLight.position.set(5.0, 2.2, -2.5);
-  scene.add(fillLight);
+  // 3. Single Unified Dynamic POI Inspection Light (replaces 2 PointLights + 1 SpotLight to cut per-pixel light loops)
+  const focusLight = new THREE.PointLight(0xf1f5f9, 0.35, 4.2, 1.4);
+  focusLight.position.set(0.18, 1.14, 0.14);
+  scene.add(focusLight);
 
-  // 3. Dedicated Dynamic POI Inspection Lights
-  const engineLight = new THREE.PointLight(0xeef6ff, 0.0, 3.4, 1.5);
-  engineLight.position.set(0, 1.30, 1.52);
-  scene.add(engineLight);
+  const anchors = {
+    engine: [0, 1.30, 1.52],
+    cabin: [0.18, 1.14, 0.14],
+    wheel: [2.05, 0.85, 1.95]
+  };
 
-  const cabinLight = new THREE.PointLight(0xf1f5f9, 0.35, 2.5, 1.5);
-  cabinLight.position.set(0.18, 1.14, 0.14);
-  scene.add(cabinLight);
+  let lastLightKey = '';
 
-  const wheelSpot = new THREE.SpotLight(0xffffff, 0.0, 5.0, Math.PI / 5, 0.55, 1.2);
-  wheelSpot.position.set(2.35, 1.05, 2.15);
-  wheelSpot.target.position.set(0.85, 0.365, 1.36);
-  scene.add(wheelSpot);
-  scene.add(wheelSpot.target);
+  function updateLights(activePoi, hood, leftDoor, wheelHighlight) {
+    let targetPos = anchors.cabin;
+    let intensity = 0.35;
 
-  function updateLights({ engineIntensity = 0, cabinIntensity = 0.35, wheelIntensity = 0 }) {
-    engineLight.intensity = engineIntensity;
-    cabinLight.intensity = cabinIntensity;
-    wheelSpot.intensity = wheelIntensity;
+    if (hood > 0.08 || activePoi === 'engine') {
+      targetPos = anchors.engine;
+      intensity = Math.max(0.35, hood * 2.8);
+    } else if (wheelHighlight > 0.05 || activePoi === 'wheel') {
+      targetPos = anchors.wheel;
+      intensity = Math.max(0.35, wheelHighlight * 3.4);
+    } else if (leftDoor > 0.05 || activePoi === 'interior') {
+      targetPos = anchors.cabin;
+      intensity = 0.35 + leftDoor * 0.95 + (activePoi === 'interior' ? 0.55 : 0);
+    }
+
+    const key = `${targetPos[0].toFixed(2)}_${targetPos[1].toFixed(2)}_${targetPos[2].toFixed(2)}_${intensity.toFixed(2)}`;
+    if (key === lastLightKey) return;
+    lastLightKey = key;
+
+    focusLight.position.set(targetPos[0], targetPos[1], targetPos[2]);
+    focusLight.intensity = intensity;
   }
 
-  function updateLightAnchors({ engineLightPos, cabinLightPos, wheelTargetPos, wheelSpotPos }) {
-    engineLight.position.set(...engineLightPos);
-    cabinLight.position.set(...cabinLightPos);
-    wheelSpot.position.set(...wheelSpotPos);
-    wheelSpot.target.position.set(...wheelTargetPos);
-    wheelSpot.target.updateMatrixWorld();
+  function updateLightAnchors({ engineLightPos, cabinLightPos, wheelSpotPos }) {
+    anchors.engine = engineLightPos;
+    anchors.cabin = cabinLightPos;
+    anchors.wheel = wheelSpotPos;
+    lastLightKey = '';
   }
 
   return {

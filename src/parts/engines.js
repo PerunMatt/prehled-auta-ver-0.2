@@ -1,13 +1,5 @@
 import * as THREE from 'three';
-
-function enableShadows(obj) {
-  obj.traverse((c) => {
-    if (c.isMesh) {
-      c.castShadow = true;
-      c.receiveShadow = true;
-    }
-  });
-}
+import { mergeGroupByMaterial } from '../utils/geometryOptimizer.js';
 
 function addSharedBayHardware(bayGroup, mats) {
   // Front Cooling Radiator & Dual Fans
@@ -19,7 +11,7 @@ function addSharedBayHardware(bayGroup, mats) {
   radTop.position.y = 0.15;
   radGroup.add(radTop);
   for (const side of [1, -1]) {
-    const fanRing = new THREE.Mesh(new THREE.TorusGeometry(0.10, 0.011, 8, 20), mats.darkTrimMat);
+    const fanRing = new THREE.Mesh(new THREE.TorusGeometry(0.10, 0.011, 8, 16), mats.darkTrimMat);
     fanRing.position.set(side * 0.21, 0, -0.04);
     radGroup.add(fanRing);
   }
@@ -39,22 +31,16 @@ function addSharedBayHardware(bayGroup, mats) {
   const neg = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.028, 0.045), mats.castMetalMat);
   neg.position.set(-0.05, 0.128, 0.065);
   batt.add(neg);
-  const label = new THREE.Mesh(
-    new THREE.BoxGeometry(0.13, 0.006, 0.09),
-    new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.35 })
-  );
+  const label = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.006, 0.09), mats.batteryLabelMat);
   label.position.set(0, 0.122, -0.04);
   batt.add(label);
   bayGroup.add(batt);
 
   // Coolant reservoir (front-right corner)
-  const tank = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.072, 0.072, 0.16, 16),
-    new THREE.MeshStandardMaterial({ color: 0x7dd3fc, roughness: 0.35, transparent: true, opacity: 0.78 })
-  );
+  const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.16, 14), mats.coolantTankMat);
   tank.position.set(0.45, 0.15, 0.22);
   bayGroup.add(tank);
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.024, 14), mats.darkTrimMat);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.024, 12), mats.darkTrimMat);
   cap.position.set(0.45, 0.24, 0.22);
   bayGroup.add(cap);
 }
@@ -313,6 +299,9 @@ export function buildEnginePackage(engineId, bodySpec, mats) {
     }
   }
 
-  enableShadows(root);
+  // Batch static engine meshes by material: internal bay doesn't need to cast floor shadows
+  mergeGroupByMaterial(bayGroup, { castShadow: false, receiveShadow: true });
+  mergeGroupByMaterial(exteriorKit, { castShadow: true, receiveShadow: true });
+
   return root;
 }

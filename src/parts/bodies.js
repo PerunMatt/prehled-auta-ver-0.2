@@ -1,17 +1,5 @@
 import * as THREE from 'three';
-import {
-  createInstrumentClusterTexture,
-  createInfotainmentTexture
-} from '../textures.js';
-
-// Cache shared interior textures so switching bodies is instant and leak-free
-let cachedClusterTex = null;
-let cachedInfoTex = null;
-function getInteriorTextures() {
-  if (!cachedClusterTex) cachedClusterTex = createInstrumentClusterTexture();
-  if (!cachedInfoTex) cachedInfoTex = createInfotainmentTexture();
-  return { clusterTex: cachedClusterTex, infoTex: cachedInfoTex };
-}
+import { mergeGroupByMaterial } from '../utils/geometryOptimizer.js';
 
 function createSideExtrusion(shape, thickness, bevel = 0.025) {
   const geo = new THREE.ExtrudeGeometry(shape, {
@@ -19,8 +7,8 @@ function createSideExtrusion(shape, thickness, bevel = 0.025) {
     bevelEnabled: bevel > 0,
     bevelThickness: bevel,
     bevelSize: bevel,
-    bevelSegments: 3,
-    curveSegments: 44
+    bevelSegments: 2,
+    curveSegments: 24
   });
   geo.translate(0, 0, -thickness / 2);
   geo.rotateY(-Math.PI / 2);
@@ -43,13 +31,12 @@ function addPillar(parent, pA, pB, radiusX, radiusZ, mat, name) {
 /**
  * Shared detailed cockpit interior (bucket seats, sport steering wheel, center console,
  * pedals, glowing digital instrument cluster & floating infotainment touchscreen).
+ * Batched by material with shadows disabled for fast rendering.
  */
 function buildSharedInterior(mats, yOff = 0, widthScale = 1.0) {
   const interior = new THREE.Group();
   interior.name = 'InteriorGroup';
   interior.position.y = yOff;
-
-  const { clusterTex, infoTex } = getInteriorTextures();
 
   const cabinFloor = new THREE.Mesh(new THREE.BoxGeometry(1.60 * widthScale, 0.04, 1.64), mats.matteChassisMat);
   cabinFloor.position.set(0, 0.275, 0.08);
@@ -143,25 +130,11 @@ function buildSharedInterior(mats, yOff = 0, widthScale = 1.0) {
   clusterBezel.rotation.x = 0.10;
   dash.add(clusterBezel);
 
-  const clusterMat = new THREE.MeshStandardMaterial({
-    map: clusterTex,
-    emissive: 0xffffff,
-    emissiveMap: clusterTex,
-    emissiveIntensity: 1.45,
-    roughness: 0.14
-  });
-  const clusterScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.425, 0.135), clusterMat);
+  const clusterScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.425, 0.135), mats.clusterMat);
   clusterScreen.position.set(0, 0, -0.017);
   clusterScreen.rotation.y = Math.PI;
   clusterBezel.add(clusterScreen);
 
-  const infoMat = new THREE.MeshStandardMaterial({
-    map: infoTex,
-    emissive: 0xffffff,
-    emissiveMap: infoTex,
-    emissiveIntensity: 1.25,
-    roughness: 0.12
-  });
   const infoMount = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 0.08), mats.darkTrimMat);
   infoMount.position.set(0.0, 0.795, 0.53);
   dash.add(infoMount);
@@ -171,7 +144,7 @@ function buildSharedInterior(mats, yOff = 0, widthScale = 1.0) {
   infoBezel.rotation.set(0.10, -0.14, 0);
   dash.add(infoBezel);
 
-  const infoScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.31, 0.20), infoMat);
+  const infoScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.31, 0.20), mats.infoMat);
   infoScreen.position.set(0, 0, -0.013);
   infoScreen.rotation.y = Math.PI;
   infoBezel.add(infoScreen);
@@ -190,14 +163,11 @@ function buildSharedInterior(mats, yOff = 0, widthScale = 1.0) {
   bridge.rotation.x = 0.55;
   cons.add(bridge);
 
-  const startBtn = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.018, 0.018, 0.015, 16),
-    new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xdc2626, emissiveIntensity: 1.4 })
-  );
+  const startBtn = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.015, 12), mats.startBtnMat);
   startBtn.position.set(0.075, 0.55, 0.34);
   cons.add(startBtn);
 
-  const modeDial = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.022, 20), mats.chromeMat);
+  const modeDial = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.022, 16), mats.chromeMat);
   modeDial.position.set(-0.055, 0.55, 0.34);
   cons.add(modeDial);
 
@@ -205,7 +175,7 @@ function buildSharedInterior(mats, yOff = 0, widthScale = 1.0) {
   shifterBase.position.set(0, 0.545, 0.18);
   cons.add(shifterBase);
 
-  const shifterStalk = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.015, 0.085, 12), mats.chromeMat);
+  const shifterStalk = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.015, 0.085, 10), mats.chromeMat);
   shifterStalk.position.set(0, 0.585, 0.18);
   cons.add(shifterStalk);
 
@@ -220,22 +190,22 @@ function buildSharedInterior(mats, yOff = 0, widthScale = 1.0) {
   steering.rotation.x = 0.28;
   interior.add(steering);
 
-  const col = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.052, 0.28, 16), mats.darkTrimMat);
+  const col = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.052, 0.28, 14), mats.darkTrimMat);
   col.rotation.x = Math.PI / 2;
   col.position.set(0, 0, 0.14);
   steering.add(col);
 
-  steering.add(new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.019, 14, 40), mats.leatherMat));
+  steering.add(new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.019, 10, 28), mats.leatherMat));
 
-  const topStripe = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.0205, 10, 10, 0.16), mats.valveCoverMat);
+  const topStripe = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.0205, 8, 8, 0.16), mats.valveCoverMat);
   topStripe.rotation.z = Math.PI / 2 - 0.08;
   steering.add(topStripe);
 
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.062, 0.045, 22), mats.seatBolsterMat);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.062, 0.045, 16), mats.seatBolsterMat);
   hub.rotation.x = Math.PI / 2;
   steering.add(hub);
 
-  const emblem = new THREE.Mesh(new THREE.TorusGeometry(0.024, 0.004, 10, 20), mats.chromeMat);
+  const emblem = new THREE.Mesh(new THREE.TorusGeometry(0.024, 0.004, 8, 16), mats.chromeMat);
   emblem.position.z = -0.024;
   steering.add(emblem);
 
@@ -265,6 +235,9 @@ function buildSharedInterior(mats, yOff = 0, widthScale = 1.0) {
     p.rotation.x = -0.35;
     pedals.add(p);
   }
+
+  // Collapse ~38 interior meshes into 1 draw call per material; interior does not cast exterior shadows
+  mergeGroupByMaterial(interior, { castShadow: false, receiveShadow: false });
 
   return interior;
 }
@@ -338,17 +311,18 @@ function buildEngineBayFrame(carRoot, hoodPivot, mats, cfg) {
   apronShape.closePath();
   const apronGeo = createSideExtrusion(apronShape, 0.032, 0);
 
+  const strutGeo = new THREE.CylinderGeometry(0.01, 0.012, 1, 8);
   const hoodStruts = [];
   for (const side of [1, -1]) {
     const wall = new THREE.Mesh(apronGeo, mats.matteChassisMat);
     wall.position.set(side * 0.61, 0, 0);
     bay.add(wall);
 
-    const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.32, 18), mats.darkTrimMat);
+    const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.32, 14), mats.darkTrimMat);
     tower.position.set(side * 0.50, yFloor + 0.20, zCenter - 0.16);
     bay.add(tower);
 
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.024, 14), mats.brushedAluMat);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.024, 12), mats.brushedAluMat);
     cap.position.set(side * 0.50, yFloor + 0.365, zCenter - 0.16);
     bay.add(cap);
 
@@ -356,54 +330,71 @@ function buildEngineBayFrame(carRoot, hoodPivot, mats, cfg) {
     bracket.position.set(side * 0.575, yFloor + 0.32, zCenter + 0.04);
     bay.add(bracket);
 
-    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.012, 1, 10), mats.chromeMat);
+    const strut = new THREE.Mesh(strutGeo, mats.chromeMat);
+    strut.castShadow = false;
+    strut.receiveShadow = false;
+    strut.visible = false;
     carRoot.add(strut);
     hoodStruts.push({
       mesh: strut,
-      baseWorld: new THREE.Vector3(side * 0.57, yFloor + 0.33, zCenter + 0.04),
+      baseLocal: new THREE.Vector3(side * 0.57, yFloor + 0.33, zCenter + 0.04),
       hoodLocal: new THREE.Vector3(side * 0.54, hoodLocalY, 0.46)
     });
   }
 
   const brace = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.03, 0.05), mats.brushedAluMat);
-  brace.position.set(0, braceY, zCenter - 0.16);
+  brace.position.set(0, braceY, zCenter - 0.36);
   bay.add(brace);
+
+  // Batch static engine bay frame meshes; internal tub does not need to cast exterior shadows
+  mergeGroupByMaterial(bay, { castShadow: false, receiveShadow: true });
 
   return { bay, hoodStruts };
 }
 
-function finalizeCarBody(carRoot, hoodPivot, leftDoorPivot, rightDoorPivot, hoodStruts, windshieldGroup, spec) {
-  carRoot.traverse((child) => {
-    if (child.isMesh) {
-      child.castShadow = true;
-      child.receiveShadow = true;
-    }
-  });
-  if (windshieldGroup) {
-    windshieldGroup.traverse((c) => { if (c.isMesh) c.castShadow = false; });
+function finalizeCarBody(carRoot, hoodPivot, leftDoorPivot, rightDoorPivot, hoodStruts, _windshieldGroup, spec) {
+  // Collapse exterior shell, hood, and doors into 1 draw call per material
+  // (transparent glass meshes automatically skip shadow casting inside mergeGroupByMaterial)
+  const exteriorGroup = carRoot.children[0];
+  if (exteriorGroup) {
+    mergeGroupByMaterial(exteriorGroup, { castShadow: true, receiveShadow: true });
   }
+  mergeGroupByMaterial(hoodPivot, { castShadow: true, receiveShadow: true });
+  mergeGroupByMaterial(leftDoorPivot, { castShadow: true, receiveShadow: true });
+  mergeGroupByMaterial(rightDoorPivot, { castShadow: true, receiveShadow: true });
 
   const tmpStart = new THREE.Vector3();
   const tmpEnd = new THREE.Vector3();
   const tmpDir = new THREE.Vector3();
   const upAxis = new THREE.Vector3(0, 1, 0);
+  let strutsVisible = false;
 
   function updateArticulation({ hoodOpen = 0, leftDoorOpen = 0, rightDoorOpen = 0 }) {
     hoodPivot.rotation.x = -hoodOpen * (spec.hoodMaxAngle || 0.92);
     leftDoorPivot.rotation.y = -leftDoorOpen * 1.12;
     rightDoorPivot.rotation.y = rightDoorOpen * 1.12;
 
-    hoodPivot.updateMatrixWorld(true);
+    const showStruts = hoodOpen > 0.02;
+    if (!showStruts) {
+      if (strutsVisible) {
+        for (const st of hoodStruts) st.mesh.visible = false;
+        strutsVisible = false;
+      }
+      return;
+    }
+
+    hoodPivot.updateMatrix();
     for (const st of hoodStruts) {
-      tmpStart.copy(st.baseWorld);
-      tmpEnd.copy(st.hoodLocal).applyMatrix4(hoodPivot.matrixWorld);
+      tmpStart.copy(st.baseLocal);
+      tmpEnd.copy(st.hoodLocal).applyMatrix4(hoodPivot.matrix);
       tmpDir.copy(tmpEnd).sub(tmpStart);
       const dist = tmpDir.length();
       st.mesh.position.copy(tmpStart).add(tmpEnd).multiplyScalar(0.5);
       st.mesh.scale.set(1, Math.max(0.01, dist), 1);
       st.mesh.quaternion.setFromUnitVectors(upAxis, tmpDir.normalize());
-      st.mesh.visible = hoodOpen > 0.02;
+      st.mesh.visible = true;
     }
+    strutsVisible = true;
   }
 
   updateArticulation({ hoodOpen: 0, leftDoorOpen: 0, rightDoorOpen: 0 });

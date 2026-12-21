@@ -5,11 +5,24 @@ import { buildWheelSet } from './parts/wheels.js';
 import { buildEnginePackage } from './parts/engines.js';
 import { getItemById } from './parts/registry.js';
 
-function disposeObjectTree(obj) {
+function disposeObjectTree(obj, sharedMaterials) {
   if (!obj) return;
+  const disposedGeos = new Set();
+  const disposedMats = new Set();
   obj.traverse((child) => {
-    if (child.isMesh && child.geometry) {
+    if (!child.isMesh) return;
+    if (child.geometry && !disposedGeos.has(child.geometry)) {
+      disposedGeos.add(child.geometry);
       child.geometry.dispose();
+    }
+    const matList = Array.isArray(child.material) ? child.material : [child.material];
+    for (const mat of matList) {
+      if (mat && !sharedMaterials.has(mat) && !disposedMats.has(mat)) {
+        disposedMats.add(mat);
+        if (mat.map) mat.map.dispose();
+        if (mat.emissiveMap && mat.emissiveMap !== mat.map) mat.emissiveMap.dispose();
+        mat.dispose();
+      }
     }
   });
 }
@@ -35,7 +48,7 @@ export function createCarAssembler() {
   let engineGroup = null;
   let bodyYShift = 0;
 
-  let lastArticulation = { hoodOpen: 0, leftDoorOpen: 0, rightDoorOpen: 0, wheelHighlight: 0 };
+  const lastArticulation = { hoodOpen: 0, leftDoorOpen: 0, rightDoorOpen: 0, wheelHighlight: 0 };
 
   function syncGroundHeight() {
     if (!bodySpec || !wheelSet) return;
@@ -48,7 +61,7 @@ export function createCarAssembler() {
   function rebuildBody() {
     if (bodySpec) {
       root.remove(bodySpec.root);
-      disposeObjectTree(bodySpec.root);
+      disposeObjectTree(bodySpec.root, mats.sharedMaterials);
     }
     bodySpec = buildCarBody(state.bodyId, mats);
     root.add(bodySpec.root);
@@ -58,7 +71,7 @@ export function createCarAssembler() {
   function rebuildWheels() {
     if (wheelSet) {
       root.remove(wheelSet.group);
-      disposeObjectTree(wheelSet.group);
+      disposeObjectTree(wheelSet.group, mats.sharedMaterials);
     }
     wheelSet = buildWheelSet(state.wheelId, bodySpec, mats);
     root.add(wheelSet.group);
@@ -68,7 +81,7 @@ export function createCarAssembler() {
   function rebuildEngine() {
     if (engineGroup) {
       root.remove(engineGroup);
-      disposeObjectTree(engineGroup);
+      disposeObjectTree(engineGroup, mats.sharedMaterials);
     }
     engineGroup = buildEnginePackage(state.engineId, bodySpec, mats);
     engineGroup.position.y = bodyYShift;
@@ -76,10 +89,15 @@ export function createCarAssembler() {
   }
 
   function setConfig(patch) {
-    const bodyChanged = patch.bodyId && patch.bodyId !== state.bodyId;
-    const wheelChanged = patch.wheelId && patch.wheelId !== state.wheelId;
-    const engineChanged = patch.engineId && patch.engineId !== state.engineId;
-    const paintChanged = patch.paintId && patch.paintId !== state.paintId;
+    const bodyChanged = Boolean(patch.bodyId && patch.bodyId !== state.bodyId);
+    const wheelChanged = Boolean(patch.wheelId && patch.wheelId !== state.wheelId);
+    const engineChanged = Boolean(patch.engineId && patch.engineId !== state.engineId);
+    const paintChanged = Boolean(patch.paintId && patch.paintId !== state.paintId);
+
+    const anyGeometryChange = bodyChanged || wheelChanged || engineChanged || !bodySpec || !wheelSet || !engineGroup;
+    if (!anyGeometryChange && !paintChanged) {
+      return { changed: false, geometryChanged: false };
+    }
 
     Object.assign(state, patch);
 
@@ -94,14 +112,30 @@ export function createCarAssembler() {
       if (wheelChanged || !wheelSet) rebuildWheels();
       if (engineChanged || !engineGroup) rebuildEngine();
     }
+
+    return { changed: true, geometryChanged: anyGeometryChange };
   }
 
-  function updateArticulation(art) {
-    lastArticulation = { ...lastArticulation, ...art };
-    if (bodySpec) {
+  function updateArticulation(hoodOpen, leftDoorOpen, rightDoorOpen, wheelHighlight) {
+    const artChanged =
+      hoodOpen !== lastArticulation.hoodOpen ||
+      leftDoorOpen !== lastArticulation.leftDoorOpen ||
+      rightDoorOpen !== lastArticulation.rightDoorOpen;
+    const highlightChanged = wheelHighlight !== lastArticulation.wheelHighlight;
+
+    if (!artChanged && !highlightChanged) return;
+
+    lastArticulation.hoodOpen = hoodOpen;
+    lastArticulation.leftDoorOpen = leftDoorOpen;
+    lastArticulation.rightDoorOpen = rightDoorOpen;
+    lastArticulation.wheelHighlight = wheelHighlight;
+
+    if (artChanged && bodySpec) {
       bodySpec.updateArticulation(lastArticulation);
     }
-    mats.setWheelHighlight(lastArticulation.wheelHighlight || 0);
+    if (highlightChanged) {
+      mats.setWheelHighlight(wheelHighlight);
+    }
   }
 
   /**

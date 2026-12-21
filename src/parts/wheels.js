@@ -1,13 +1,5 @@
 import * as THREE from 'three';
-
-function enableShadows(obj) {
-  obj.traverse((c) => {
-    if (c.isMesh) {
-      c.castShadow = true;
-      c.receiveShadow = true;
-    }
-  });
-}
+import { mergeGroupByMaterial } from '../utils/geometryOptimizer.js';
 
 function createLathedTireGeo(outerR, rimR, width) {
   const profile = [
@@ -20,13 +12,14 @@ function createLathedTireGeo(outerR, rimR, width) {
     new THREE.Vector2(rimR + (outerR - rimR) * 0.68, width / 2 + 0.005),
     new THREE.Vector2(rimR, width / 2)
   ];
-  const geo = new THREE.LatheGeometry(profile, 40);
+  const geo = new THREE.LatheGeometry(profile, 28);
   geo.rotateZ(Math.PI / 2);
   return geo;
 }
 
 /**
- * Builds a complete 4-wheel set aligned automatically to any car body's wheelMounts & wheelScale.
+ * Builds a complete 4-wheel set aligned automatically to any car body's wheelMounts & wheelScale,
+ * then batches all static wheel meshes by material (collapsing up to 212 draw calls into ~5-7).
  */
 export function buildWheelSet(styleId, bodySpec, mats) {
   const group = new THREE.Group();
@@ -63,13 +56,13 @@ export function buildWheelSet(styleId, bodySpec, mats) {
     if (styleId === 'street') {
       // Split-5 Forged (10-spoke machined alloy)
       const barrel = new THREE.Mesh(
-        new THREE.CylinderGeometry(rimR, rimR, tireWidth - 0.02, 32, 1, true),
+        new THREE.CylinderGeometry(rimR, rimR, tireWidth - 0.02, 24, 1, true),
         mats.darkTrimMat
       );
       barrel.rotation.z = Math.PI / 2;
       spinGroup.add(barrel);
 
-      const lip = new THREE.Mesh(new THREE.TorusGeometry(rimR, 0.015, 12, 36), mats.rimFaceMat);
+      const lip = new THREE.Mesh(new THREE.TorusGeometry(rimR, 0.015, 10, 28), mats.rimFaceMat);
       lip.rotation.y = Math.PI / 2;
       lip.position.x = faceX - side * 0.014;
       spinGroup.add(lip);
@@ -90,7 +83,7 @@ export function buildWheelSet(styleId, bodySpec, mats) {
     } else if (styleId === 'racing') {
       // Motorsport Aero Center-Lock (Bronze 6-spoke + Red center-lock nut + Painted tire sidewall ring)
       const stripe = new THREE.Mesh(
-        new THREE.TorusGeometry(baseRadius - 0.045, 0.007, 8, 40),
+        new THREE.TorusGeometry(baseRadius - 0.045, 0.007, 8, 28),
         mats.amberLEDMat
       );
       stripe.rotation.y = Math.PI / 2;
@@ -98,13 +91,13 @@ export function buildWheelSet(styleId, bodySpec, mats) {
       spinGroup.add(stripe);
 
       const barrel = new THREE.Mesh(
-        new THREE.CylinderGeometry(rimR, rimR, tireWidth - 0.02, 32, 1, true),
+        new THREE.CylinderGeometry(rimR, rimR, tireWidth - 0.02, 24, 1, true),
         mats.carbonMat
       );
       barrel.rotation.z = Math.PI / 2;
       spinGroup.add(barrel);
 
-      const lip = new THREE.Mesh(new THREE.TorusGeometry(rimR, 0.016, 12, 36), mats.bronzeRimMat);
+      const lip = new THREE.Mesh(new THREE.TorusGeometry(rimR, 0.016, 10, 28), mats.bronzeRimMat);
       lip.rotation.y = Math.PI / 2;
       lip.position.x = faceX - side * 0.012;
       spinGroup.add(lip);
@@ -119,7 +112,7 @@ export function buildWheelSet(styleId, bodySpec, mats) {
       }
 
       // Red anodized motorsport center-lock hex nut
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.075, 0.06, 20), mats.darkTrimMat);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.075, 0.06, 16), mats.darkTrimMat);
       hub.rotation.z = Math.PI / 2;
       hub.position.x = faceX - side * 0.055;
       spinGroup.add(hub);
@@ -142,21 +135,21 @@ export function buildWheelSet(styleId, bodySpec, mats) {
       }
 
       const barrel = new THREE.Mesh(
-        new THREE.CylinderGeometry(rimR, rimR, tireWidth - 0.02, 28, 1, true),
+        new THREE.CylinderGeometry(rimR, rimR, tireWidth - 0.02, 22, 1, true),
         mats.matteChassisMat
       );
       barrel.rotation.z = Math.PI / 2;
       spinGroup.add(barrel);
 
       // Heavy beadlock outer ring + 12 perimeter bolts
-      const beadRing = new THREE.Mesh(new THREE.TorusGeometry(rimR + 0.006, 0.022, 10, 32), mats.castMetalMat);
+      const beadRing = new THREE.Mesh(new THREE.TorusGeometry(rimR + 0.006, 0.022, 8, 24), mats.castMetalMat);
       beadRing.rotation.y = Math.PI / 2;
       beadRing.position.x = faceX - side * 0.015;
       spinGroup.add(beadRing);
 
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * Math.PI * 2;
-        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.018, 8), mats.chromeMat);
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.018, 6), mats.chromeMat);
         bolt.rotation.z = Math.PI / 2;
         bolt.position.set(faceX - side * 0.002, Math.cos(a) * (rimR + 0.006), Math.sin(a) * (rimR + 0.006));
         spinGroup.add(bolt);
@@ -176,27 +169,27 @@ export function buildWheelSet(styleId, bodySpec, mats) {
     } else if (styleId === 'scifi') {
       // Photon Ring (Rocket League-inspired glowing neon rim ring + turbine blades + cyan tread)
       const treadGlow = new THREE.Mesh(
-        new THREE.CylinderGeometry(baseRadius + 0.002, baseRadius + 0.002, 0.032, 40, 1, true),
+        new THREE.CylinderGeometry(baseRadius + 0.002, baseRadius + 0.002, 0.032, 28, 1, true),
         mats.sciFiNeonMat
       );
       treadGlow.rotation.z = Math.PI / 2;
       spinGroup.add(treadGlow);
 
       const barrel = new THREE.Mesh(
-        new THREE.CylinderGeometry(rimR, rimR, tireWidth - 0.02, 32, 1, true),
+        new THREE.CylinderGeometry(rimR, rimR, tireWidth - 0.02, 24, 1, true),
         mats.carbonMat
       );
       barrel.rotation.z = Math.PI / 2;
       spinGroup.add(barrel);
 
       // Glowing outer neon energy ring
-      const neonRing = new THREE.Mesh(new THREE.TorusGeometry(rimR - 0.01, 0.016, 12, 40), mats.sciFiNeonMat);
+      const neonRing = new THREE.Mesh(new THREE.TorusGeometry(rimR - 0.01, 0.016, 10, 28), mats.sciFiNeonMat);
       neonRing.rotation.y = Math.PI / 2;
       neonRing.position.x = faceX - side * 0.012;
       spinGroup.add(neonRing);
 
       // Inner neon core ring
-      const innerNeon = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.010, 10, 28), mats.electricGlowMat);
+      const innerNeon = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.010, 8, 20), mats.electricGlowMat);
       innerNeon.rotation.y = Math.PI / 2;
       innerNeon.position.x = faceX - side * 0.028;
       spinGroup.add(innerNeon);
@@ -211,7 +204,7 @@ export function buildWheelSet(styleId, bodySpec, mats) {
         spinGroup.add(blade);
       }
 
-      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.05, 24), mats.darkTrimMat);
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.05, 18), mats.darkTrimMat);
       core.rotation.z = Math.PI / 2;
       core.position.x = faceX - side * 0.055;
       spinGroup.add(core);
@@ -220,7 +213,7 @@ export function buildWheelSet(styleId, bodySpec, mats) {
     } else if (styleId === 'classic') {
       // Chrome Deep-Dish Muscle (Mirror chrome 5-spoke magnum + classic whitewall ring)
       const whitewall = new THREE.Mesh(
-        new THREE.TorusGeometry(baseRadius - 0.055, 0.014, 10, 40),
+        new THREE.TorusGeometry(baseRadius - 0.055, 0.014, 8, 28),
         mats.whitewallMat
       );
       whitewall.rotation.y = Math.PI / 2;
@@ -228,13 +221,13 @@ export function buildWheelSet(styleId, bodySpec, mats) {
       spinGroup.add(whitewall);
 
       const barrel = new THREE.Mesh(
-        new THREE.CylinderGeometry(rimR, rimR, tireWidth - 0.02, 32, 1, true),
+        new THREE.CylinderGeometry(rimR, rimR, tireWidth - 0.02, 24, 1, true),
         mats.chromeMat
       );
       barrel.rotation.z = Math.PI / 2;
       spinGroup.add(barrel);
 
-      const deepLip = new THREE.Mesh(new THREE.TorusGeometry(rimR, 0.018, 12, 36), mats.chromeMat);
+      const deepLip = new THREE.Mesh(new THREE.TorusGeometry(rimR, 0.018, 10, 28), mats.chromeMat);
       deepLip.rotation.y = Math.PI / 2;
       deepLip.position.x = faceX - side * 0.012;
       spinGroup.add(deepLip);
@@ -255,7 +248,12 @@ export function buildWheelSet(styleId, bodySpec, mats) {
     group.add(wGroup);
   }
 
-  enableShadows(group);
+  // Collapse all 4 wheels into 1 draw call per material; only tire silhouette casts shadows
+  mergeGroupByMaterial(group, {
+    castShadowFilter: (mesh) => mesh.material === mats.tireMat,
+    receiveShadow: true
+  });
+
   return { group, effectiveRadius };
 }
 

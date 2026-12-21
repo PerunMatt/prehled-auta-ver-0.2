@@ -12,14 +12,15 @@ const canvas = document.getElementById('showroom-canvas');
 const renderer = new THREE.WebGLRenderer({
   canvas,
   antialias: true,
+  stencil: false,
   powerPreference: 'high-performance'
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.shadowMap.autoUpdate = false;
 renderer.shadowMap.needsUpdate = true;
 
@@ -287,17 +288,25 @@ function updateHUD() {
   }
 }
 
-// Handle live part swapping from Garage UI
+// Handle live part swapping from Garage UI (skips no-op re-selection)
 function handlePartSwap(stateKey, itemId, categoryId) {
-  assembler.setConfig({ [stateKey]: itemId });
+  const res = assembler.setConfig({ [stateKey]: itemId });
+  if (!res.changed) {
+    // Still allow revving sound if user re-clicks currently equipped engine
+    if (categoryId === 'engines') engineSound.playPreview(itemId);
+    return;
+  }
+
   activePOIs = assembler.getDynamicPOIs();
   showroom.updateLightAnchors(assembler.getLightAnchors());
 
-  // Tactile suspension settle bounce on part swap
+  // Tactile suspension settle bounce on geometry swap
   state.swapBounce = 1.0;
-  renderer.shadowMap.needsUpdate = true;
+  if (res.geometryChanged) {
+    renderer.shadowMap.needsUpdate = true;
+  }
 
-  // If currently focused on a specific POI, smoothly re-frame to the newly swapped body/wheel/engine anchor
+  // If currently focused on a specific POI, re-frame to the newly swapped body/wheel/engine anchor
   if (state.activePoi !== 'overview') {
     const poi = activePOIs[state.activePoi];
     controls.target.copy(poi.camTarget);
@@ -320,8 +329,8 @@ const garageUI = initGarageUI({
   getConfig: () => assembler.getState(),
   onSelectPart: handlePartSwap,
   onSelectPaint: (paintId) => {
-    assembler.setConfig({ paintId });
-    requestRender(4);
+    const res = assembler.setConfig({ paintId });
+    if (res.changed) requestRender(2);
   },
   onPreviewSound: (engineId) => engineSound.playPreview(engineId),
   onToggleSound: () => engineSound.setEnabled(!engineSound.enabled),
@@ -350,9 +359,9 @@ window.__GARAGE__ = {
   },
   selectTab: (tabId) => garageUI.selectTab(tabId),
   setPaint: (paintId) => {
-    assembler.setConfig({ paintId });
+    const res = assembler.setConfig({ paintId });
     garageUI.syncAll();
-    requestRender(4);
+    if (res.changed) requestRender(2);
   },
   goToPOI,
   getState: () => ({
@@ -360,56 +369,75 @@ window.__GARAGE__ = {
     activePoi: state.activePoi,
     hood: state.hood,
     leftDoor: state.leftDoor
+  }),
+  getPerfStats: () => ({
+    drawCalls: renderer.info.render.calls,
+    triangles: renderer.info.render.triangles,
+    geometries: renderer.info.memory.geometries,
+    textures: renderer.info.memory.textures,
+    programs: renderer.info.programs ? renderer.info.programs.length : 0,
+    pixelRatio: renderer.getPixelRatio()
   })
 };
 
 // =============================================================================
-// 4. Resize & Main Render Loop
+// 4. Resize & Main Render Loop (Zero-Allocation, GPU-Composited Hotspots)
 // =============================================================================
+let viewportW = window.innerWidth;
+let viewportH = window.innerHeight;
+
 function onResize() {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
-  camera.aspect = w / Math.max(1, h);
+  viewportW = window.innerWidth;
+  viewportH = window.innerHeight;
+  camera.aspect = viewportW / Math.max(1, viewportH);
   camera.updateProjectionMatrix();
-  renderer.setSize(w, h, false);
-  requestRender(4);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(viewportW, viewportH, false);
+  requestRender(3);
 }
 window.addEventListener('resize', onResize);
 
 const projVec = new THREE.Vector3();
 const bezierOut = new THREE.Vector3();
+const lookOffsetVec = new THREE.Vector3();
+const hotspotCache = new Map();
+for (const id of hotspotIds) {
+  hotspotCache.set(id, { visible: false, x: -9999, y: -9999 });
+}
+
 let lastFrameMs = performance.now();
+
+function stepScalar(cur, tgt, factor) {
+  const diff = tgt - cur;
+  if (Math.abs(diff) <= 0.008) return tgt;
+  return cur + diff * factor;
+}
 
 function animate(nowMs = performance.now()) {
   requestAnimationFrame(animate);
   const rawDt = Math.max(0.001, Math.min(0.45, (nowMs - lastFrameMs) / 1000));
   lastFrameMs = nowMs;
 
-  // 1. Articulated hood & doors (wall-clock timing with clean snap)
-  const partSpeed = 4.6;
-  const factor = 1 - Math.exp(-partSpeed * rawDt);
-  const stepPart = (cur, tgt) => {
-    const diff = tgt - cur;
-    if (Math.abs(diff) <= 0.008) return { val: tgt, moved: cur !== tgt };
-    return { val: cur + diff * factor, moved: true };
-  };
+  // 1. Articulated hood & doors (wall-clock timing, zero per-frame allocations)
+  const factor = 1 - Math.exp(-4.6 * rawDt);
+  const nextHood = stepScalar(state.hood, state.hoodTarget, factor);
+  const nextLeft = stepScalar(state.leftDoor, state.leftDoorTarget, factor);
+  const nextRight = stepScalar(state.rightDoor, state.rightDoorTarget, factor);
 
-  const hRes = stepPart(state.hood, state.hoodTarget);
-  const lRes = stepPart(state.leftDoor, state.leftDoorTarget);
-  const rRes = stepPart(state.rightDoor, state.rightDoorTarget);
-  state.hood = hRes.val;
-  state.leftDoor = lRes.val;
-  state.rightDoor = rRes.val;
-
-  if (hRes.moved || lRes.moved || rRes.moved) {
+  if (nextHood !== state.hood || nextLeft !== state.leftDoor || nextRight !== state.rightDoor) {
+    state.hood = nextHood;
+    state.leftDoor = nextLeft;
+    state.rightDoor = nextRight;
     renderer.shadowMap.needsUpdate = true;
     requestRender(2);
   }
 
   const wantWheelHighlight = state.activePoi === 'wheel' ? 0.85 : 0.0;
-  const wRes = stepPart(state.wheelHighlight, wantWheelHighlight);
-  state.wheelHighlight = wRes.val;
-  if (wRes.moved) requestRender(2);
+  const nextWheelHighlight = stepScalar(state.wheelHighlight, wantWheelHighlight, factor);
+  if (nextWheelHighlight !== state.wheelHighlight) {
+    state.wheelHighlight = nextWheelHighlight;
+    requestRender(2);
+  }
 
   // Subtle swap settle bounce
   if (state.swapBounce > 0.004) {
@@ -422,21 +450,11 @@ function animate(nowMs = performance.now()) {
     requestRender(2);
   }
 
-  assembler.updateArticulation({
-    hoodOpen: state.hood,
-    leftDoorOpen: state.leftDoor,
-    rightDoorOpen: state.rightDoor,
-    wheelHighlight: state.wheelHighlight
-  });
+  // Dirty-checked articulation & unified studio inspection light
+  assembler.updateArticulation(state.hood, state.leftDoor, state.rightDoor, state.wheelHighlight);
+  showroom.updateLights(state.activePoi, state.hood, state.leftDoor, state.wheelHighlight);
 
-  // 2. Dynamic studio inspection lights
-  showroom.updateLights({
-    engineIntensity: state.hood * 2.8,
-    cabinIntensity: 0.35 + state.leftDoor * 0.95 + (state.activePoi === 'interior' ? 0.55 : 0),
-    wheelIntensity: state.wheelHighlight * 4.5
-  });
-
-  // 3. Scripted POI Camera Transitions
+  // 2. Scripted POI Camera Transitions
   if (state.transition) {
     requestRender(2);
     const tr = state.transition;
@@ -475,46 +493,53 @@ function animate(nowMs = performance.now()) {
     if (Math.abs(dYaw) > 0.001 || Math.abs(dPitch) > 0.001) {
       state.cabinLook.yaw += dYaw * lookK;
       state.cabinLook.pitch += dPitch * lookK;
+      lookOffsetVec.set(
+        Math.sin(state.cabinLook.yaw) * 0.95,
+        Math.sin(state.cabinLook.pitch) * 0.65,
+        (Math.cos(state.cabinLook.yaw) - 1) * 0.35
+      );
+      controls.target.copy(activePOIs.interior.camTarget).add(lookOffsetVec);
+      camera.lookAt(controls.target);
       requestRender(2);
     }
-
-    const baseTarget = activePOIs.interior.camTarget;
-    const lookOffset = new THREE.Vector3(
-      Math.sin(state.cabinLook.yaw) * 0.95,
-      Math.sin(state.cabinLook.pitch) * 0.65,
-      (Math.cos(state.cabinLook.yaw) - 1) * 0.35
-    );
-    controls.target.copy(baseTarget).add(lookOffset);
-    camera.lookAt(controls.target);
   } else {
     if (controls.update()) requestRender(2);
   }
 
-  // 4. On-demand Render (keeps 60fps when interacting, responsive compositor when settled)
+  // 3. On-demand Render (silky 60fps when interacting, 0% GPU load when idle)
   if (!needsRender && settleFrames <= 0) return;
   if (settleFrames > 0) settleFrames--;
   needsRender = false;
 
   renderer.render(scene, camera);
 
-  // 5. Project 3D Hotspot Markers
+  // 4. Project 3D Hotspot Markers (GPU-composited translate3d + pixel-cached writes)
   const showHotspots = state.activePoi === 'overview' && !state.transition;
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
 
   for (const id of hotspotIds) {
     const el = hotspotEls.get(id);
+    const cache = hotspotCache.get(id);
     const poi = activePOIs[id];
     projVec.copy(poi.hotspotPos).project(camera);
     const inFront = projVec.z >= -1 && projVec.z <= 1;
     const onScreen = projVec.x >= -0.95 && projVec.x <= 0.95 && projVec.y >= -0.95 && projVec.y <= 0.95;
+    const visible = showHotspots && inFront && onScreen;
 
-    if (showHotspots && inFront && onScreen) {
-      el.classList.remove('is-hidden');
-      el.style.left = `${(projVec.x * 0.5 + 0.5) * vw}px`;
-      el.style.top = `${(-projVec.y * 0.5 + 0.5) * vh}px`;
-    } else {
+    if (visible) {
+      const px = Math.round((projVec.x * 0.5 + 0.5) * viewportW * 2) * 0.5;
+      const py = Math.round((-projVec.y * 0.5 + 0.5) * viewportH * 2) * 0.5;
+      if (!cache.visible) {
+        el.classList.remove('is-hidden');
+        cache.visible = true;
+      }
+      if (px !== cache.x || py !== cache.y) {
+        el.style.transform = `translate3d(${px}px, ${py}px, 0) translate(-50%, -50%)`;
+        cache.x = px;
+        cache.y = py;
+      }
+    } else if (cache.visible) {
       el.classList.add('is-hidden');
+      cache.visible = false;
     }
   }
 }
